@@ -1,0 +1,769 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3
+4          /**********************************************************************************************
+5          ***********************************************************************************************
+6          Macro Name: DESCRIPTIVE
+7          Created Date/Author/Contact: Feb. 2012/Yuan Liu/YLIU31@emory.edu
+8          Last Update Date/Person/Contact: Oct 31, 2018/Yuan Liu/YLIU31@emory.edu
+9          Other Contributors: Dana Nickleach
+10         Current Version: V16
+11         Working Environment: SAS 9.4 English version
+12
+13         Purpose:  To produce a descriptive statistics summary table for each variable in the dataset.
+14         The frequency, including # of missing value will be generated for categorical variables; and
+15         summary statistics (n, mean, median, Q1, Q3, min, max, standard deviation, # of missing)
+16         for numerical variables.
+17
+18         Notes: 1) When using this macro to generate DATA DICTIONARY or DATA CODEBOOK, set DICTIONARY=T.
+19         The data dictionary contains variable name, label, formatted and unformatted levels for
+20         categorical variables, and descriptive statistics for all variables. 2) The order of variables
+21         shown in the final summary report is the original order in the database, and it will be better
+22         prepare covariates into the desired order in the data management step
+23         (see http://support.sas.com/kb/8/395.html). 3) A copy of SAS dataset of the final summary report
+24         will be generated as default name as work. ReportData. Users can use the information in this
+25         dataset to generate the report in a customized template.
+26
+27         Citation:
+28         Yuan Liu, Dana Nickleach, Chao Zhang, Jeffrey Switchenko, Jeanne Kowalski. Carry Out Streamlined
+29         Routine Data Analyses with Reports for Observational Studies: Introduction to a Series of
+30         Generic SAS � Macros. Oct 2018. Preprint. DOI:10.13140/RG.2.2.25265.84329
+31
+32
+33         Parameters:
+34
+35         DATASET        The name of the data set to be analyzed.
+36         CLIST          List of categorical variables, separated by empty space.
+37         NLIST          List of numerical variables, separated by empty space.
+38         DICTIONARY	   Set to T to generate DATA DICTIONARY of dataset. FORMATDS is required to work
+39         			   correctly.
+40         CHI            Set to T to calculate the chi-square goodness of fit p-value for categorical
+41                        variables (optional).  The default value is F.
+42         TTEST          Set to T to calculate the t-test p-value for mean=0 for numeric variables
+43                        (optional).  The default value is F.
+44         NONPAR         Set to T to calculate the sign test p-value for median=0 for numeric
+45                        variables (optional).  The default value is F.
+46         DOC            Set to T to create a RTF file containing the output or F to suppress creation of
+47                        the RTF file (optional).  The default value is T.
+48         OUTDATA	   Output the final report as a SAS dataset. The default name is report_final.
+49         ORIENTATION    Value of PORTRAIT or LANDSCAPE to indicate the page layout of the report.  The
+50                        default value is PORTRAIT.
+51         OUTPATH        Path for output table to be stored.
+52         FNAME          File name for output table.
+53         FOOTNOTE       Text of footnote to include in the table (optional).  It should be in quotes.
+54                        Leave this field blank if not including a footnote.
+55         DEBUG          Set to T if running in debug mode (optional).  Work datasets will not be deleted
+56                        in debug mode.  This is useful if you are editing the code or want to further
+57                        manipulate the resulting data sets.  The default value is F.
+58
+59         ***********************************************************************************************
+60         For more details, please see the related documentation
+61         **********************************************************************************************/
+62
+63         %MACRO DESCRIPTIVE(DATASET=, CLIST=, NLIST=, CHI=F, TTEST=F, NONPAR=F, DICTIONARY=F, DOC=T, OUTDATA = ,
+64         ORIENTATION = PORTRAIT, OUTPATH= , FNAME=, FOOTNOTE=, DEBUG=F);
+65
+66            %let debug = %UPCASE(&debug);
+67            %let chi = %UPCASE(&chi);
+68            %let doc = %UPCASE(&doc);
+69            %let ttest = %UPCASE(&ttest);
+70            %let nonpar = %UPCASE(&nonpar);
+71
+72            /* If there are no categorical variables then can't produce chi-square test */
+73            %if &clist = %STR() %then %do;
+74               %let chi = F;
+75            %end;
+76            /* If there are no numeric variables then can't produce t-test */
+77            %if &nlist = %STR() %then %do;
+78               %let ttest = F;
+79            %end;
+80
+81            /* Get list of data sets in work library to avoid deletion later */
+82            ODS EXCLUDE members Directory;
+83            ODS OUTPUT Members(nowarn)=_DataSetList;
+84            PROC DATASETS lib=work memtype=data;
+85            QUIT;
+86
+87            /* If there are data sets in the work library */
+88            %if %sysfunc(exist(_DataSetList)) %then %do;
+89               PROC SQL noprint;
+90                  select Name
+91                  into :work_sets separated by ' '
+92                  from _DataSetList;
+93               quit;
+94            %end;
+95            %else %do;
+96               %let work_sets =;
+97            %end;
+98
+99            /* Save current options */
+100           PROC OPTSAVE out=_options; RUN;
+101
+102           /* Format missing values consistently */
+103           OPTIONS MISSING = " ";
+104
+105           * Character Variables;
+106
+107           %IF &CLIST NE  %THEN %DO;
+108
+109              %LET N = 1;
+110
+111              %DO %UNTIL (%SCAN(&CLIST, &N) =   );
+112                 %LET CVAR = %SCAN(&CLIST, &N);
+113
+114                 ODS EXCLUDE "One-Way Frequencies" OneWayChiSq;
+115                 ods output "One-Way Frequencies" = _temp %if &chi = T %then %do; OneWayChiSq=_chi %end;;
+116                 proc freq data= &DATASET;
+117                    table &CVAR/missprint %if &chi = T %then %do; chisq %end; PLOTS=NONE;
+118                 run;
+119
+120                 %if &chi = T %then %do;
+121                    /* Keep p-value */
+122                    DATA _chi;
+123                       set _chi;
+124                       where Name1 = 'P_PCHI';
+125                       RENAME nValue1=pval;
+126                    RUN;
+127                 %end;
+128
+129                 data _temp2;
+130                    length var_name $256. levels $200. fvalue $256.;
+131                    set _temp;
+132        			   var_name = vname(&CVAR);
+133                       levels = strip(vvalue(&CVAR));
+134        			   fvalue = &CVAR;
+135                       keep var_name fvalue levels Frequency Percent table;
+136                   run;
+137
+138                   data _temp3 _temp4;
+139                    set _temp2;
+140                    if levels in  ("." " ") then output _temp3;
+141                    if levels not in  ("." " ") then output _temp4 ;
+142                 run;
+143
+144                 data _freq&N;
+145                    set _temp4 _temp3;
+146                    if levels in  ("." " ") then levels = "Missing";
+147                    %if &chi ~= T %then %do;
+148                       DROP table;
+149                    %end;
+150                 run;
+151
+152                 %if &chi = T %then %do;
+153                    /* Merge on p-values */
+154                    DATA _freq&N;
+155                       merge _freq&N _chi (keep=table pval);
+156                       by table;
+157                       DROP table;
+158                    RUN;
+159                 %end;
+160
+161
+162                 %LET N = %EVAL(&N+1);
+163
+164              %END;
+165
+166              %LET N = %EVAL(&N-1);
+167              DATA _freq_all;
+168                 SET _freq1-_freq&N;
+169              RUN;
+170
+171           %END;
+172
+173        /*merge the last two columns : freqency and percentage into N(%)   */
+174
+175           DATA _freq_all; set _freq_all;
+176           if Percent ~= . then measurement = TRIM(LEFT(PUT(Frequency, BEST8.2))) || " (" ||
+177                 TRIM(LEFT(PUT(Percent,8.1))) || ")";
+178           else measurement = TRIM(LEFT(PUT(Frequency, BEST8.2))) ;
+179           keep var_name fvalue levels measurement %if &chi = T %then %do; pval; %end; ;
+180           RUN;
+181
+182
+183
+184           *NUMERIC VARIABLES ;
+185           %IF &NLIST NE  %THEN %DO;
+186
+187              %LET N = 1;
+188
+189              %DO %UNTIL (%SCAN(&NLIST, &N) =   );
+190                 %LET NVAR = %SCAN(&NLIST, &N);
+191
+192                 PROC MEANS DATA=&DATASET noprint;
+193                    var &NVAR;
+194                    output out=_summary (drop=_TYPE_ _FREQ_) mean=Mean median=Median min=Minimum q1=LowerQuartile q3=UpperQuartile
+195                            max=Maximum std=Std nmiss=Nmiss %if &ttest = T %then %do; probt=pval %end;/autoname;
+196                 RUN;
+197
+198                 DATA _summary;
+199                    set _summary;
+200                    LABEL mean = 'Mean'
+201                       median = 'Median'
+202                       Minimum = 'Minimum'
+203                       Maximum = 'Maximum'
+204                       std = 'Std Dev'
+205                       nmiss = 'Missing'
+206                       LowerQuartile = 'LowerQuartile'
+207        		   UpperQuartile = 'UpperQuartile';
+208                    %if &ttest = T %then %do;
+209                       LABEL pval='P-value';
+210                    %end;
+211                 RUN;
+212
+213                 proc transpose data=_summary out=_summaryt;
+214                    /* If t-test requested keep p-value in a separate column */
+215                    %if &ttest = T %then %do;
+216                       by pval;
+217                    %end;
+218                 run;
+219
+220                 %if &nonpar = T %then %do;
+221                    /* Calculate signed rank test */
+222                    ODS OUTPUT TestsForLocation=_nonpar;
+223                    PROC UNIVARIATE DATA = &DATASET;
+224                       var &nvar;
+225                    RUN;
+226                 %end;
+227
+228                 data _NULL_;
+229                    set &dataset;
+230                    call symput('vv', put(vname(&NVAR),$256.));
+231                 run;
+232
+233                 data _summary&N;
+234                    length var_name $256. levels $50. ;
+235                    set _summaryt;
+236                    /* Merge on non-parametric p-value */
+237                    %if &nonpar = T %then %do;
+238                       if _n_ = 1 then set _nonpar (keep=test pValue RENAME=(pvalue=np_pval) where=(Test='Sign'));
+239                    %end;
+240        			var_name = "&vv";
+241                    levels = _LABEL_;
+242                    /* This is named frequency just to be consistent with the categorical data */
+243                    /* It is NOT a frequency */
+244                    Frequency =  COL1;
+245        			measurement = TRIM(LEFT(PUT(Frequency,8.2))) ;
+246                    if levels = "N Miss" then levels = "Missing";
+247                    DROP _NAME_ _LABEL_  Frequency COL1;
+248                 run;
+249
+250                 %LET N = %EVAL(&N+1);
+251
+252              %END;
+253
+254              %LET N = %EVAL(&N-1);
+255              DATA _summary_all;
+256                 SET _summary1 - _summary&N;
+257              RUN;
+258
+259           %END;
+260
+261
+262           /* Combine categorical and numerical results */
+263           DATA _report;
+264              set
+265              %if &clist ~= %STR() %then %do;
+266                  _freq_all
+267              %end;
+268              %if &nlist ~= %STR() %then %do;
+269                  _summary_all
+270              %end;;
+271              /* Create order variable retaining original order
+272              length hold $256;
+273              RETAIN hold ' ';
+274              IF _n_ = 1 THEN DO;
+275                 hold = var_name;
+276                 order=1;
+277              END;
+278              IF hold ~= var_name THEN DO;
+279                 hold = var_name;
+280                 order + 1;
+281              END;
+282              DROP hold;*/
+283           RUN;
+284
+285           /*Extract total number of observations in the dataset*/
+286           proc sql noprint;
+287              select count(*) into :totalN from &dataset;
+288           quit;
+289
+290          /*Prepare the descriptive table for purpose of  data dictionary*/
+291
+292           		proc contents data = &DATASET
+293        		out = _cont (keep = name LABEL varnum) noprint;
+294        		run;
+295
+296        		data _cont;set _cont; if label = "" then label = name;
+297           		proc sort data=_cont;by name;run;
+298        		proc sort data=_report; by var_name;run;
+299
+300        		data report_final;
+301        		merge _report (in=a) _cont(in=b rename=(name=var_name));
+302        		by var_name;
+303        		if a;
+304        		run;
+305
+306        		/*%if &DICTIONARY = T %then %do;proc sort data=report_final;by varnum;run;%end;
+307        		%else ;%do ;proc sort data=report_final;by order;run;%end;*/
+308
+309        		proc sort data=report_final;by varnum;run;
+310
+311           *---- table template -----;
+312
+313           ODS PATH WORK.TEMPLAT(UPDATE)
+314           SASUSR.TEMPLAT(UPDATE) SASHELP.TMPLMST(READ);
+315
+316           PROC TEMPLATE;
+317           DEFINE STYLE STYLES.TABLES;
+318           NOTES "MY TABLE STYLE";
+319           PARENT=STYLES.MINIMAL;
+320
+321             STYLE SYSTEMTITLE /FONT_SIZE = 12pt     FONT_FACE = "TIMES NEW ROMAN";
+322
+323             STYLE HEADER /
+324                   FONT_FACE = "TIMES NEW ROMAN"
+325                    CELLPADDING=8
+326                    JUST=C
+327                    VJUST=C
+328                    FONT_SIZE = 10pt
+329                   FONT_WEIGHT = BOLD;
+330
+331             STYLE TABLE /
+332                    FRAME=HSIDES            /* outside borders: void, box, above/below, vsides/hsides, lhs/rhs */
+333                   RULES=GROUP              /* internal borders: none, all, cols, rows, groups */
+334                   CELLPADDING=6            /* the space between table cell contents and the cell border */
+335                    CELLSPACING=6           /* the space between table cells, allows background to show */
+336                    JUST=C
+337                    FONT_SIZE = 10pt
+338                   BORDERWIDTH = 0.5pt;  /* the width of the borders and rules */
+339
+340             STYLE DATAEMPHASIS /
+341                   FONT_FACE = "TIMES NEW ROMAN"
+342                   FONT_SIZE = 10pt
+343                   FONT_WEIGHT = BOLD;
+344
+345             STYLE DATA /
+346                   FONT_FACE = "TIMES NEW ROMAN"
+347                   FONT_SIZE = 10pt;
+348
+349             STYLE SYSTEMFOOTER /FONT_SIZE = 9pt FONT_FACE = "TIMES NEW ROMAN" JUST=C;
+350           END;
+351
+352           RUN;
+353
+354           *------- build the table -----;
+355
+356           OPTIONS ORIENTATION=&ORIENTATION MISSING = "-" NODATE;
+357
+358           %if &doc = T %then %do;
+359              ODS RTF STYLE=tables FILE= "&OUTPATH.&FNAME &SYSDATE..DOC";
+360           %end;
+361
+362        PROC REPORT DATA=report_final HEADLINE HEADSKIP CENTER STYLE(REPORT)={JUST=CENTER} SPLIT='~' nowd
+363                  SPANROWS LS=256;
+364              COLUMNS %if &dictionary = T %then %do; varnum var_name label fvalue  %end;
+365        	          %else %do; varnum LABEL %end; levels  Measurement
+366        		      %if &chi = T OR &ttest = T %then %do; pval %end;
+367        		      %if &nonpar = T %then %do; np_pval %end;;
+368
+369              DEFINE levels/ DISPLAY   "Level"   STYLE(COLUMN) = {JUST = L CellWidth=20%};
+370              DEFINE Measurement/DISPLAY "N (%) = %trim(&totalN)" STYLE(COLUMN) = {JUST = R CellWidth=15%} ;
+371
+372        	 %if &dictionary = T %then %do;
+373        	  DEFINE varnum/order order=internal noprint;
+374        	  DEFINE fvalue/DISPLAY "" STYLE(COLUMN) = {JUST = R CellWidth=5%};
+375        	  DEFINE var_name/ Order order=data  "Variable Name"  STYLE(COLUMN) = {JUST = L CellWidth=20%};
+376        	  DEFINE label/ Order order=data  "Variable Label"  STYLE(COLUMN) = {JUST = L CellWidth=20%};
+377               %end;
+378        	 %else %do;
+379        	  DEFINE varnum/order order=internal noprint;
+380                DEFINE LABEL/order order=data  "Variable"  STYLE(COLUMN) = {JUST = L CellWidth=25%};
+381        	  %end;
+382
+383
+384              /* Only print chi-square if requested */
+385              %if &chi = T OR &ttest = T %then %do;
+386                 DEFINE pval/ORDER MISSING "Parametric P-value*" STYLE(COLUMN)={JUST = C CellWidth=10%} FORMAT=PVALUE5.3;
+387
+388                 COMPUTE pval;
+389                      IF . < pval <0.05 THEN
+390                       CALL DEFINE("pval", "STYLE", "STYLE=[FONT_WEIGHT=BOLD]");
+391                 ENDCOMP;
+392              %end;
+393
+394              %if &nonpar = T %then %do;
+395                 DEFINE np_pval/ORDER MISSING "Non-Parametric P-value**" STYLE(COLUMN)={JUST = C CellWidth=13%} FORMAT=PVALUE5.3;
+396
+397                 COMPUTE np_pval;
+398                    IF . < np_pval <0.05 THEN
+399                       CALL DEFINE("np_pval", "STYLE", "STYLE=[FONT_WEIGHT=BOLD]");
+400                 ENDCOMP;
+401              %end;
+402
+403              compute after _page_;
+404                 %if &chi = T %then %do;
+405                    line @0 "*  The parametric p-value is calculated by chi-square goodness of fit test for equal proprotion of categorical variables.";
+406                 %end;
+407                 %if &ttest = T %then %do;
+408                    line @0 "*  The parametric p-value is calculated using a t-test for (mean=0) for numeric variables.";
+409                 %end;
+410                 %if &nonpar = T %then %do;
+411                    line @0 "*  The non-parametric p-value is calculated using a sign test (median=0) for numeric variables.";
+412                 %end;
+413                 %if &footnote ~= %STR() %then %do;
+414                    line @0 &footnote;
+415                 %end;
+416              ENDCOMP;
+417
+418        	  compute after LABEL; line ''; endcomp;
+419
+420           RUN;
+421
+422           %if &doc = T %then %do;
+423              ODS RTF CLOSE;
+424           %end;
+425
+426           /*Save the final summery data into SAS dataset*/
+427           %if &outdata ~= %then %do;
+428           data &outdata; set report_final;run;
+429           %end;
+430
+431           /* Reload original options that were in use before running the macro */
+432           PROC OPTLOAD data=_options;
+433           RUN;
+434
+435           /* Only delete data files if not in debug mode */
+436           %if &debug ~= T %then %do;
+437                 /* DELETE ALL TEMPORARY DATASETS except ones listed in SAVE statement */
+438                 proc datasets lib=work memtype=data noprint;
+439                    save &work_sets &outdata;
+440                 quit;
+441           %end;
+442
+443        %mend;
+444
+445
+446
+447
+448
+449        /* caller added for the bundle: sashelp.class stands in for the study data */
+450        data work.pts;
+451          set sashelp.class;
+452        run;
+
+NOTE: There were 19 observations read from the data set SASHELP.CLASS.
+NOTE: The data set WORK.PTS has 19 observations and 5 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+453        %DESCRIPTIVE(DATASET=pts, CLIST=sex, NLIST=age height weight, DOC=F, OUTDATA=desc_out, OUTPATH=, FNAME=);
+NOTE: 
+                       Directory
+
+       Libref             WORK
+       Engine             PARQUET
+       Physical Name      /tmp/work/r_27feaffb0177433db8db556dc3b83889/work/a5f260bc-2dd7-4114-863e-13454cbf8ff1
+       Filename           /tmp/work/r_27feaffb0177433db8db556dc3b83889/work/a5f260bc-2dd7-4114-863e-13454cbf8ff1
+
+       #    Name                             Member Type  File Size  Last Modified
+       --------------------------------------------------------------------------------
+       1    PTS                              DATA               5KB  12/18/2026 04:01:26
+
+NOTE: PROCEDURE DATASETS used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+NOTE: PROC OPTSAVE: 30 option setting(s) saved to _options.
+NOTE: PROCEDURE OPTSAVE used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: Option MISSING changed to  .
+NOTE: There were 19 observations read from the data set WORK.PTS.
+NOTE: PROCEDURE FREQ used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 2 observations read from the data set WORK._TEMP.
+NOTE: The data set WORK._TEMP2 has 2 observations and 6 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 2 observations read from the data set WORK._TEMP2.
+NOTE: The data set WORK._TEMP3 has 0 observations and 6 variables.
+NOTE: The data set WORK._TEMP4 has 2 observations and 6 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 2 observations read from the data set WORK._TEMP4.
+NOTE: There were 0 observations read from the data set WORK._TEMP3.
+NOTE: The data set WORK._FREQ1 has 2 observations and 5 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 2 observations read from the data set WORK._FREQ1.
+NOTE: The data set WORK._FREQ_ALL has 2 observations and 5 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 2 observations read from the data set WORK._FREQ_ALL.
+NOTE: The data set WORK._FREQ_ALL has 2 observations and 4 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: There were 19 observations read from the data set WORK.PTS.
+NOTE: The data set WORK._SUMMARY has 1 observations and 8 variables.
+NOTE: PROCEDURE MEANS used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 1 observations read from the data set WORK._SUMMARY.
+NOTE: The data set WORK._SUMMARY has 1 observations and 8 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The data set WORK._SUMMARYT has 8 observations and 3 variables.
+NOTE: PROCEDURE TRANSPOSE used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 19 observations read from the data set WORK.PTS.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 8 observations read from the data set WORK._SUMMARYT.
+NOTE: The data set WORK._SUMMARY1 has 8 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: There were 19 observations read from the data set WORK.PTS.
+NOTE: The data set WORK._SUMMARY has 1 observations and 8 variables.
+NOTE: PROCEDURE MEANS used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 1 observations read from the data set WORK._SUMMARY.
+NOTE: The data set WORK._SUMMARY has 1 observations and 8 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The data set WORK._SUMMARYT has 8 observations and 3 variables.
+NOTE: PROCEDURE TRANSPOSE used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 19 observations read from the data set WORK.PTS.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 8 observations read from the data set WORK._SUMMARYT.
+NOTE: The data set WORK._SUMMARY2 has 8 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: There were 19 observations read from the data set WORK.PTS.
+NOTE: The data set WORK._SUMMARY has 1 observations and 8 variables.
+NOTE: PROCEDURE MEANS used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 1 observations read from the data set WORK._SUMMARY.
+NOTE: The data set WORK._SUMMARY has 1 observations and 8 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The data set WORK._SUMMARYT has 8 observations and 3 variables.
+NOTE: PROCEDURE TRANSPOSE used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 19 observations read from the data set WORK.PTS.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 8 observations read from the data set WORK._SUMMARYT.
+NOTE: The data set WORK._SUMMARY3 has 8 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 8 observations read from the data set WORK._SUMMARY1.
+NOTE: There were 8 observations read from the data set WORK._SUMMARY2.
+NOTE: There were 8 observations read from the data set WORK._SUMMARY3.
+NOTE: The data set WORK._SUMMARY_ALL has 24 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 2 observations read from the data set WORK._FREQ_ALL.
+NOTE: There were 24 observations read from the data set WORK._SUMMARY_ALL.
+NOTE: The data set WORK._REPORT has 26 observations and 4 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: The data set WORK._CONT has 5 observations and 3 variables.
+NOTE: PROCEDURE CONTENTS used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 5 observations read from the data set WORK._CONT.
+NOTE: The data set WORK._CONT has 5 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: There were 5 observations read from the data set WORK._CONT.
+NOTE: The data set WORK._CONT has 5 observations and 3 variables.
+NOTE: PROCEDURE SORT used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: There were 26 observations read from the data set WORK._REPORT.
+NOTE: The data set WORK._REPORT has 26 observations and 4 variables.
+NOTE: PROCEDURE SORT used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+WARNING: Multiple lengths were specified for the BY variable var_name by input data sets. This may cause unexpected results.
+
+NOTE: There were 26 observations read from the data set WORK._REPORT.
+NOTE: There were 5 observations read from the data set WORK._CONT.
+NOTE: The data set WORK.REPORT_FINAL has 26 observations and 6 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: There were 26 observations read from the data set WORK.REPORT_FINAL.
+NOTE: The data set WORK.REPORT_FINAL has 26 observations and 6 variables.
+NOTE: PROCEDURE SORT used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: STYLE 'STYLES.TABLES' has been saved to: WORK.TEMPLAT
+NOTE: PROCEDURE TEMPLATE used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: Option ORIENTATION changed to PORTRAIT.
+NOTE: Option MISSING changed to -.
+
+NOTE: There were 26 observations read from the data set WORK.REPORT_FINAL.
+NOTE: PROCEDURE REPORT used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 26 observations read from the data set WORK.REPORT_FINAL.
+NOTE: The data set WORK.DESC_OUT has 26 observations and 6 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: PROC OPTLOAD: 30 option setting(s) restored from _options.
+NOTE: PROCEDURE OPTLOAD used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: Deleting WORK._CONT (memtype=DATA).
+NOTE: Deleting WORK._DATASETLIST (memtype=DATA).
+NOTE: Deleting WORK._FREQ1 (memtype=DATA).
+NOTE: Deleting WORK._FREQ_ALL (memtype=DATA).
+NOTE: Deleting WORK._OPTIONS (memtype=DATA).
+NOTE: Deleting WORK._REPORT (memtype=DATA).
+NOTE: Deleting WORK._SUMMARY (memtype=DATA).
+NOTE: Deleting WORK._SUMMARY1 (memtype=DATA).
+NOTE: Deleting WORK._SUMMARY2 (memtype=DATA).
+NOTE: Deleting WORK._SUMMARY3 (memtype=DATA).
+NOTE: Deleting WORK._SUMMARY_ALL (memtype=DATA).
+NOTE: Deleting WORK._SUMMARYT (memtype=DATA).
+NOTE: Deleting WORK._TEMP (memtype=DATA).
+NOTE: Deleting WORK._TEMP2 (memtype=DATA).
+NOTE: Deleting WORK._TEMP3 (memtype=DATA).
+NOTE: Deleting WORK._TEMP4 (memtype=DATA).
+NOTE: Saving WORK.DESC_OUT (memtype=DATA).
+NOTE: Saving WORK.PTS (memtype=DATA).
+NOTE: Deleting WORK.REPORT_FINAL (memtype=DATA).
+NOTE: PROCEDURE DATASETS used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+

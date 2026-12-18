@@ -1,0 +1,81 @@
+                                                   The Jenner System               04:01 Friday, December 18, 2026     1
+
+                                                   The FREQ Procedure
+
+                                                         Gender
+
+                                                                Cumulative    Cumulative
+                                Sex    Frequency     Percent     Frequency      Percent
+                                --------------------------------------------------------
+                                F             9       47.37             9        47.37
+                                M            10       52.63            19       100.00
+
+                                                   The Jenner System                                                   2
+
+Variable
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Gender
+
+
+Age in years
+
+
+
+
+
+
+
+
+Height in inches
+
+
+
+
+
+
+
+
+Weight in pounds
+
+
+
+
+
+
+
+
+                                                                                                                       The Jenner System                                                                                                                       3
+
+                  Level                                                                                                                                                                                                     N (%) = 19
+                  -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+                  F                                                                                                                                                                                                         9 (47.4)
+                  M                                                                                                                                                                                                         10 (52.6)
+
+                  Mean                                                                                                                                                                                                      13.16
+                  Median                                                                                                                                                                                                    13.00
+                  Minimum                                                                                                                                                                                                   11.00
+                  LowerQuartile                                                                                                                                                                                             12.00
+                  UpperQuartile                                                                                                                                                                                             14.00
+                  Maximum                                                                                                                                                                                                   16.00
+                  Std Dev                                                                                                                                                                                                   1.50
+                  Missing                                                                                                                                                                                                   0.00
+
+                  Mean                                                                                                                                                                                                      61.32
+                  Median                                                                                                                                                                                                    61.80
+                  Minimum                                                                                                                                                                                                   52.50
+                  LowerQuartile                                                                                                                                                                                             57.00
+                  UpperQuartile                                                                                                                                                                                             65.50
+                  Maximum                                                                                                                                                                                                   70.50
+                  Std Dev                                                                                                                                                                                                   5.07
+                  Missing                                                                                                                                                                                                   0.00
+
+                  Mean                                                                                                                                                                                                      97.21
+                  Median                                                                                                                                                                                                    95.00
+                  Minimum                                                                                                                                                                                                   58.00
+                  LowerQuartile                                                                                                                                                                                             78.00
+                  UpperQuartile                                                                                                                                                                                             115.00
+                  Maximum                                                                                                                                                                                                   145.00
+                  Std Dev                                                                                                                                                                                                   23.39
+                  Missing                                                                                                                                                                                                   0.00
