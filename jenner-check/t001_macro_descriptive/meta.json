@@ -1,0 +1,7 @@
+{
+  "bundle": "t001_macro_descriptive",
+  "source_file": "DESCRIPTIVE.sas",
+  "source_blob_sha": "00dca6e4d4bef0c11a511ddb272d7f2b0f83ae62",
+  "source_commit": "0fb8d2d528c20e86d2fe3dc42ed74d36317e2e82",
+  "notes": "Calls the DESCRIPTIVE macro (CLIST=sex, NLIST=age height weight, DOC=F) on sashelp.class; script is the original macro file followed by a short caller."
+}

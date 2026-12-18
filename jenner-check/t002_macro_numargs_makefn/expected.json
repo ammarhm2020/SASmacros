@@ -1,0 +1,18 @@
+{
+  "_captured_at": "2026-12-18T04:01:40.637695Z",
+  "_captured_run_id": "r_24b0ca35cc90410b80b4e11ea53622a5",
+  "status": "ok",
+  "exit_code": 0,
+  "log_contains": [
+    "NOTE: numargs counted 4 variables",
+    "NOTE: footnote count 2, variables age bmi"
+  ],
+  "log_does_not_contain": [
+    "[JENNER-ERROR",
+    "stopped processing this step because of errors"
+  ],
+  "diagnostics": {
+    "parse_warnings": [],
+    "runtime_warnings": []
+  }
+}

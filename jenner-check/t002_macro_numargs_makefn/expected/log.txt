@@ -1,0 +1,1555 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3
+4
+5
+6          *                                                                                    ;
+7          * The numargs macro was developed by Carrie Wager,Programmer,Channing Laboratory 1990;
+8          * Modified AMcD 1993, e hertzmark 1994 and L Chen 1996                               ;
+9          *                                                                                    ;
+10
+11         %macro numargs(arg, delimit);
+12            %if %quote(&arg)= %then %do;
+13                 0
+14            %end;
+15            %else %do;
+16              %let n=1;
+17              %do %until (%qscan(%quote(&arg), %eval(&n), %str( ))=%str());
+18                 %let n=%eval(&n+1);
+19                 %end;
+20                 %eval(&n-1)
+21            %end;
+22            %mend numargs;
+23
+24         /*************  get footnotes from table 1 call***************/
+25         %macro makefn();
+26
+27         %global fnlst fncnt;
+28         %let fncnt = 0;
+29
+30         ***scan variable list to fncnt # in list;
+31         %do %while(%qscan(&fn, &fncnt+1,%str(@)) ne %str());
+32             %let fncnt = %eval(&fncnt+1);
+33         %end;
+34
+35         %do i = 1 %to &fncnt;
+36
+37          %global fn&i fnvar&i;
+38          %let var&i = %Scan(&fn,&i,"@");
+39          %let fn&i    =;
+40          %let fnvar&i =;
+41
+42          data null;
+43           fnstr = "&&var&i";
+44
+45           fn    = prxchange("s/^\S+//", 1, fnstr);
+46           fnvar = prxchange("s/ \S+//", -1, fnstr);
+47
+48           call symput("fn&i", fn);
+49           call symput("fnvar&i", fnvar);
+50          run;
+51         %end;
+52
+53         %let fnlst=;
+54
+55         %do z = 1 %to &fncnt;
+56          %let fnlst = &fnlst &&fnvar&z;
+57         %end;
+58
+59         %mend;
+60
+61
+62
+63         %macro t1rtf(
+64         data =,
+65         exposure=,
+66         varlist=,
+67         noadj =,
+68         cat=,
+69         mdn=,
+70         rtftitle=,
+71         landscape=,
+72         fn=,
+73         uselbl=,
+74         file=,
+75         dec=,
+76         dec_rnd=);
+77
+78         /**************** end footnotes **************/
+79
+80         data table1dat;
+81         	set &data;
+82         proc contents data = table1dat out = dsetcont noprint;
+83
+84         data dsetcont;
+85          set dsetcont;
+86          if missing(label) then label = name;
+87          lbltmp1 = prxchange('s/(BYTE\(\d{1,3}\))/%sysfunc($1)/I', -1, label);
+88          label = resolve(lbltmp1);
+89          drop lbltmp1;
+90         run;
+91
+92         %let expfmt=;
+93         %let explbl=;
+94
+95         /* get labels and format name for levels of exposure variable */
+96         proc sql noprint;
+97          select upcase(format) into :expfmt from dsetcont where upcase(name) = "%upcase(&exposure)";
+98          select label into :explbl from dsetcont where upcase(name) = "%upcase(&exposure)";
+99         quit;
+100
+101        proc format;
+102         value levelfmt 0="&label0" 1="&label1" 2="&label2" 3="&label3" 4="&label4" 5="&label5"
+103         6="&label6" 7="&label7" 8="&label8" 9="&label9" 10="&label10" 11="&label11" 12="&label12"
+104         13="&label13" 14="&label14" 15="&label15";
+105
+106        /* if missing format or request uselbl option, then use levelfmt option or defaults for
+107        exposure level lables */
+108        %if &expfmt eq %str() or %upcase("&uselbl")="T" %then %do; %let expfmt = LEVELFMT; %end;
+109
+110
+111        /* get formats using format name for exposure variable, to be used as labels */
+112        proc format library = &fmtlib..&fmtcat cntlout=frmts;
+113
+114        data frmts;
+115        set frmts;
+116        if upcase(fmtname) = "%upcase(&expfmt)";
+117        if type = "N" then do;
+118           startN = int(start); /* start * 1.0;*/
+119           endN = int(end); /*end * 1.0;*/
+120
+121         fmttmp1 = prxchange('s/(BYTE\(\d{1,3}\))/%sysfunc($1)/I', -1, label);
+122         label = resolve(fmttmp1);
+123         drop fmttmp1;
+124        end;
+125        run;
+126
+127        /* remove existing formats from exposure  */
+128        data table1dat;
+129         set table1dat;
+130         format &exposure;
+131        run;
+132
+133        %let cntvar = 0;
+134
+135        /*scan variable list to cntvar # in list - note: could change to numargs for consitiency left for now */
+136        %do %while(%qscan(&varlist, &cntvar+1,%str( )) ne %str());
+137            %let cntvar = %eval(&cntvar+1);
+138        %end;
+139
+140        /* for footnote superscripts */
+141        %let super = a b c d e f g h i j k l m n o p q r s t u v w x y z;
+142
+143
+144        /*** M. Pazaris NOTE moved out of "v" loop ***/
+145        %let count=0;
+146        %let countobs=0;
+147        %let expval =;
+148        %let minexp=;
+149        %let maxexp=;
+150
+151        proc sql noprint;
+152         select count(unique(&exposure)) into :count from table1dat where &exposure >= 0;
+153         select min(&exposure) into :minexp from table1dat where &exposure >= 0;
+154         select max(&exposure) into :maxexp from table1dat where &exposure >= 0;
+155         select unique(&exposure) into :expval separated by ' ' from table1dat where &exposure >= 0;
+156         select count(*) into :countobs from table1dat where &exposure >= 0;
+157        quit;
+158        %let count = %sysfunc(compress(&count));
+159        %let minexp = %sysfunc(compress(&minexp));
+160        %let maxexp = %sysfunc(compress(&maxexp));
+161
+162           %if "%upcase(&multn)" = "T" %then %do i = &minexp %to &maxexp;
+163             %let exp_n&i =;
+164           proc sql;
+165            select %bquote(count(unique(&id))) into :exp_n&i from table1dat where &exposure=&i;
+166           quit;
+167          %end;
+168
+169
+170        /*** end M. Pazaris NOTE moved out of "v" loop ***/
+171
+172
+173        data tab;
+174        set tab;
+175        %if &count > 1 %then %do; _nall_ = sum(of n&minexp-n&maxexp); %end;
+176        %if &count = 1 %then %do; _nall_ = n&minexp; %end;
+177        run;
+178
+179        %do v = 1 %to &cntvar;
+180
+181        %let var = %Scan(&varlist,&v," ");
+182        %let varpol = %Scan(&varlist,%eval(&v+1)," ");
+183
+184        %let catv=;
+185        %let mdnv=;
+186        %let nadj=;
+187        %let fn=;
+188        %let mis=;
+189
+190
+191             /****  Calculate missing percent  *******/
+192              %if "%upcase(&miscol)" = "T" %then %do;
+193         	   proc sql noprint;
+194        	    select (1-(_nall_/&countobs))*100 into :mis from tab having upcase(varname) = "%upcase(&var)";
+195        	   quit;
+196
+197                /*** Missing for polytomous categorical variabels ****/
+198                %if "&polycat" ne "" %then %do p = 1 %to &polyord;
+199                            %if %upcase(&var) = %upcase(_tmp&p) %then %do;
+200                               proc sql noprint;
+201                              	select (1-(_nall_/&countobs))*100 into :mis from tab having upcase(varname) = "%upcase(&varpol)";
+202                              quit;
+203
+204                            %end;
+205                %end;
+206            %end;
+207
+208        %do c = 1 %to &cntvar;
+209
+210        	%if %upcase(&var) eq %upcase(%Scan(&cat, &c," "))  %then %let catv = %Scan(&cat, &c," ");
+211        	%if %upcase(&var) eq %upcase(%Scan(&noadj, &c," ")) %then %let nadj = %Scan(&noadj, &c," ");
+212        	%if %upcase(&var) eq %upcase(%Scan(&fnlst, &c," ")) %then %let fn = &fn %Scan(&super, &c," ");
+213        	%if %upcase(&var) eq %upcase(%Scan(&mdn, &c," ")) %then %let mdnv = %Scan(&mdn, &c," ");
+214
+215
+216        %end;
+217
+218
+219
+220        %let vn=0;
+221        %let numpoly = %numargs(&poly);
+222
+223
+224        *** iterate through each exposure value in list;
+225        %do i = &minexp %to &maxexp; /*1 %to &count;*/
+226        %let vn=%eval(&vn+1);
+227        %let mrow&i=;
+228        %let srow&i=;
+229        %let arow&i=;
+230        %let brow&i=;
+231        %let crow&i=;
+232        %let nrow&i=;
+233        %let n&i=;
+234        %let val = %Scan(&expval, &vn," ");
+235        %let var_lbl=;
+236        %let lbl&i=;
+237        %let lengthfmt =;
+238
+239        proc sql noprint;
+240
+241        %if %upcase(&var) ne %upcase(&catv) and %upcase(&var) ne %upcase(&nadj)
+242        %then %do;
+243         select mn&i into :mrow&i from tab where upcase(varname)="%upcase(&var)";
+244         select std&i into :srow&i from tab where upcase(varname)="%upcase(&var)";
+245         select mdn&i into :arow&i from tab where upcase(varname)="%upcase(&var)";
+246         select p25&i into :brow&i from tab where upcase(varname)="%upcase(&var)";
+247         select p75&i into :crow&i from tab where upcase(varname)="%upcase(&var)";
+248         select label into :var_lbl from dsetcont where upcase(name) = %upcase("&var");
+249        %end;
+250
+251        %if %upcase(&var) ne %upcase(&catv) and %upcase(&var) eq %upcase(&nadj)  %then %do;
+252         select mean(&var) into :mrow&i from table1dat where &exposure=&i;
+253         select std(&var) into :srow&i from table1dat where &exposure=&i;
+254         select label into :var_lbl from dsetcont where upcase(name) = %upcase("&var");
+255        %end;
+256
+257        %if %upcase(&var) eq %upcase(&catv) and %upcase(&var) ne %upcase(&nadj) %then %do;
+258         select n&i into :nrow&i from tab where upcase(varname)="%upcase(&var)";
+259         select mn&i*100 into :mrow&i from tab where upcase(varname)="%upcase(&var)";
+260         select label /*cats(label,', %')*/ into :var_lbl from dsetcont where upcase(name) = "%upcase(&var)";
+261        %end;
+262
+263        %if %upcase(&var) eq %upcase(&catv) and %upcase(&var) eq %upcase(&nadj) %then %do;
+264         select n(&var) into :nrow&i from table1dat where &exposure=&i;
+265         select mean(&var)*100 into :mrow&i from table1dat where &exposure=&i;
+266         select label /*cats(label,', %')*/ into :var_lbl from dsetcont where upcase(name) = "%upcase(&var)";
+267        %end;
+268
+269        select %bquote(count(*)) FORMAT=40.0 into :n&i from table1dat where &exposure = &i;
+270
+271        select %bquote(label) into :lbl&i from frmts where upcase(fmtname) = "%upcase(&expfmt)" and startN <= &val <=endN;
+272
+273        quit;
+274
+275        %end;
+276
+277        %if &count > 5 or %eval(&count+&dec > 5) %then %do; %let landscape = T; %end;
+278
+279        %let nadjfn=;
+280        %if "%upcase(&fn_noadj)" ne "" %then %do i = 1 %to %numargs(&fn_noadj);
+281          %if "%upcase(&var)" eq "%upcase(%scan(&fn_noadj, &i, %str( )))" %then %do; %let nadjfn = %str(^{super *});
+282         %end;
+283        %end;
+284
+285        %*put var = nadj &var = &&nadj;
+286
+287
+288        data allrows&v;
+289        %do j = &minexp %to &maxexp; /* 1 %to &count;*/
+290
+291         length value $ 256;
+292
+293
+294
+295         %if "%upcase(&var)" ne "%upcase(&catv)" %then %do;
+296         value = cats("&var_lbl", "&nadjfn", "^{super &fn}"); %end;
+297
+298         %if "%upcase(&var)" eq "%upcase(&catv)" %then %do;
+299             %if "%upcase(&pctn)" eq "N" %then %do;
+300                 value = cats("&var_lbl", "&nadjfn", "^{super &fn}",', n'); %end;
+301             %if "%upcase(&pctn)" eq "PCTN" %then %do;
+302                 value = cats("&var_lbl", "&nadjfn", "^{super &fn}",', %(n)'); %end;
+303             %if "%upcase(&pctn)" eq "PCT" %then %do;
+304                 value = cats("&var_lbl", "&nadjfn", "^{super &fn}",', %'); %end;
+305         %end;
+306
+307
+308         tmp_n1 = symget("mrow&j");
+309         tmp_n2 = symget("srow&j");
+310         tmp_n3 = symget("arow&j");
+311         tmp_n4 = symget("brow&j");
+312         tmp_n5 = symget("crow&j");
+313         tmp_n6 = symget("nrow&j");
+314
+315        if &dec < 1 then do;
+316
+317          if abs(tmp_n1) >= 1000 then do;
+318        	tmp_n1b = round(tmp_n1);
+319        	tmp_n2b = round(tmp_n2);
+320                tmp_n3b = round(tmp_n3);
+321                tmp_n4b = round(tmp_n4);
+322                tmp_n5b = round(tmp_n5);
+323                tmp_n1bcat = tmp_n1b;
+324        	tmp_c1= put(tmp_n1b, 30.0 -C);
+325        	tmp_c2= put(tmp_n2b, 30.0 -C);
+326        	tmp_c3= put(tmp_n3b, 30.0 -C);
+327                tmp_c4= put(tmp_n4b, 30.0 -C);
+328                tmp_c5= put(tmp_n5b, 30.0 -C);
+329          end;
+330          else if abs(tmp_n1) >= 100 then do;
+331        	tmp_n1b = round(tmp_n1,.1);
+332        	tmp_n2b = round(tmp_n2,.1);
+333                tmp_n3b = round(tmp_n3,.1);
+334                tmp_n4b = round(tmp_n4,.1);
+335                tmp_n5b = round(tmp_n5,.1);
+336                tmp_n1bcat = round(tmp_n1);
+337        	tmp_c1= put(tmp_n1b, 30.1 -C);
+338        	tmp_c2= put(tmp_n2b, 30.1 -C);
+339                tmp_c3= put(tmp_n3b, 30.1 -C);
+340                tmp_c4= put(tmp_n4b, 30.1 -C);
+341                tmp_c5= put(tmp_n5b, 30.1 -C);
+342          end;
+343          else if abs(tmp_n1) >= 10 then do;
+344        	tmp_n1b = round(tmp_n1,.01);
+345        	tmp_n2b = round(tmp_n2,.01);
+346                tmp_n3b = round(tmp_n3,.01);
+347                tmp_n4b = round(tmp_n4,.01);
+348                tmp_n5b = round(tmp_n5,.01);
+349                tmp_n1bcat = round(tmp_n1);
+350        	tmp_c1= put(tmp_n1b, 30.2 -C);
+351        	tmp_c2= put(tmp_n2b, 30.2 -C);
+352                tmp_c3= put(tmp_n3b, 30.2 -C);
+353                tmp_c4= put(tmp_n4b, 30.2 -C);
+354                tmp_c5= put(tmp_n5b, 30.2 -C);
+355          end;
+356          else if abs(tmp_n1) >= 1 then do;
+357        	tmp_n1b = round(tmp_n1,.001);
+358        	tmp_n2b = round(tmp_n2,.001);
+359                tmp_n3b = round(tmp_n3,.001);
+360                tmp_n4b = round(tmp_n4,.001);
+361                tmp_n5b = round(tmp_n5,.001);
+362                tmp_n1bcat = round(tmp_n1);
+363        	tmp_c1= put(tmp_n1b, 30.3 -C);
+364        	tmp_c2= put(tmp_n2b, 30.3 -C);
+365                tmp_c3= put(tmp_n3b, 30.3 -C);
+366        	tmp_c4= put(tmp_n4b, 30.3 -C);
+367                tmp_c5= put(tmp_n5b, 30.3 -C);
+368          end;
+369          else if abs(tmp_n1) >= 0 then do;
+370        	tmp_n1b = round(tmp_n1,.0001);
+371        	tmp_n2b = round(tmp_n2,.0001);
+372                tmp_n3b = round(tmp_n3,.0001);
+373                tmp_n4b = round(tmp_n4,.0001);
+374                tmp_n5b = round(tmp_n5,.0001);
+375                tmp_n1bcat = round(tmp_n1);
+376        	tmp_c1= put(tmp_n1b, 30.4 -C);
+377        	tmp_c2= put(tmp_n2b, 30.4 -C);
+378                tmp_c3= put(tmp_n3b, 30.4 -C);
+379                tmp_c4= put(tmp_n4b, 30.4 -C);
+380                tmp_c5= put(tmp_n5b, 30.4 -C);
+381          end;
+382         end;
+383
+384        if &dec >= 1 then do;
+385                tmp_n1b = round(tmp_n1, &dec_rnd);
+386                tmp_n1bcat = tmp_n1b;
+387                tmp_n2b = round(tmp_n2, &dec_rnd);
+388                tmp_n3b = round(tmp_n3, &dec_rnd);
+389                tmp_n4b = round(tmp_n4, &dec_rnd);
+390                tmp_n5b = round(tmp_n5, &dec_rnd);
+391                tmp_c1= put(tmp_n1b, 30.&dec -C);
+392                tmp_c2= put(tmp_n2b, 30.&dec -C);
+393                tmp_c3= put(tmp_n3b, 30.&dec -C);
+394                tmp_c4= put(tmp_n4b, 30.&dec -C);
+395                tmp_c5= put(tmp_n5b, 30.&dec -C);
+396        end;
+397
+398                tmp_n1bcat2=put(tmp_n1bcat, 30.&dec -C);
+399        	tmp_n6cat =round(tmp_n6*tmp_n1/100);
+400
+401        if %upcase("&catv") ne %upcase("&var")  then do;
+402                 if "%upcase(&sep)" eq "PM" then do;
+403                 var&j = compbl(tmp_c1) || BYTE(177) || compbl(tmp_c2);
+404                 end;
+405                 if "%upcase(&sep)" eq "PAR" then do;
+406                 var&j =TRIM(LEFT(tmp_c1))||" ("||TRIM(LEFT(tmp_c2))||")";
+407                 end;
+408        end;
+409
+410        if %upcase("&catv") eq %upcase("&var")  then do;
+411            if "%upcase(&pctn)" eq "N" then do;
+412                var&j=tmp_n6cat;
+413                end;
+414            if "%upcase(&pctn)" eq "PCTN" then do;
+415                /*var&j = compress(tmp_n1bcat2 || "(" || tmp_n6cat || ")");*/
+416                var&j =TRIM(LEFT(tmp_n1bcat2))||" ("||TRIM(LEFT(tmp_n6cat))||")";
+417                end;
+418            if "%upcase(&pctn)" eq "PCT" then do;
+419                var&j = put(tmp_n1bcat, 30.&dec -C);
+420                end;
+421        end;
+422
+423        if  %upcase("&mdnv") eq %upcase("&var") then do;
+424            var&j = trim(left(tmp_c3))||" ("||trim(left(tmp_c4))||"," ||trim(left(tmp_c5))||")";
+425        end;
+426
+427
+428        /********  Format missing values for polytomous variables ******/
+429        %if "&polycat" ne "" %then %do p1 = 1 %to %numargs(&allpoly);
+430         %if %upcase(%scan(&allpoly,&p1,%str( ))) = %upcase(&var) %then %do;
+431           value = '-    ' || value;
+432           %let mis=9999;
+433          %end;
+434        %end;
+435        %if "&polycat" ne "" %then %do p2 = 1 %to &polyord;
+436         %if %upcase(&var) = %upcase(_tmp&p2) %then %do;
+437         var&j = '00'x;
+438         %end;
+439        %end;
+440        %if "&poly" ne "" %then %do p3 =1 %to %numargs(&polylist);
+441         %if %upcase(%scan(&polylist,&p3,%str( ))) = %upcase(&var) %then %do;
+442          %let mis=9999;
+443         %end;
+444        %end;
+445        /********  End format missing values for polytomous varuiables ******/
+446
+447        if tmp_c1 = . and tmp_c3 = . then var&j = '00'x;
+448
+449        %if "%upcase(&multn)" ne "T" %then %do;
+450          %if "%upcase(&noexp)" ne "T" %then %do; label var&j = %sysfunc(cats("%unquote(&&lbl&j)", ' (n=', "%unquote(&&n&j)", ')' )); %end;
+451          %if "%upcase(&noexp)" eq "T" %then %do; label var&j = %sysfunc(cats(' (n=', "%unquote(&&n&j)", ')' )); %end;
+452        %end;
+453        %if "%upcase(&multn)" eq "T" %then %do;
+454          %if "%upcase(&noexp)" ne "T" %then %do; label var&j = %sysfunc(cats("%unquote(&&lbl&j)", ' (n\/N = ', "%unquote(&&exp_n&j)",' \/ ', "%unquote(&&n&j)", ')' )); %end;
+455          %if "%upcase(&noexp)" eq "T" %then %do; label var&j = %sysfunc(cats(' (n\/N = ', "%unquote(&&exp_n&j)",' \/ ', "%unquote(&&n&j)", ')' ));
+456        %end;
+457        %end;
+458
+459
+460         /**  set poly root = '' **/
+461         %if "&poly" ne "" %then %do p=1 %to &numpoly;
+462          %if "%upcase(%scan(&poly,&p," "))" = "%upcase(&var)" %then %do; var&j = ''; %end;
+463         %end;
+464
+465        %end;  /** end J loop **/
+466
+467        %if "%upcase(&miscol)" = "T" %then %do;
+468         if &mis ne 9999 then mis = put(&mis,4.1);
+469         else if "&mis" eq "9999" then mis = '00'x;
+470         label mis = 'Missing, %';
+471         /*format mis 4.1;*/
+472        %end;
+473
+474        %*put varz = "&var";
+475
+476
+477        drop tmp_n1 tmp_n2 tmp_c1 tmp_c2 tmp_n1b tmp_n2b tmp_n3 tmp_n4 tmp_n5 tmp_c3 tmp_c4 tmp_c5 tmp_n3b tmp_n4b tmp_n5b;
+478
+479        run;
+480
+481        proc append base = allrows data = allrows&v;
+482        run;
+483
+484        %end;  /* end V loop */
+485
+486        data allrows;
+487        set allrows;
+488        label value = '00'x;
+489        run;
+490
+491        title;
+492
+493          libname tmplt './';
+494          ods path work.templat(update) sashelp.tmplmst(read);
+495
+496
+497        proc template;
+498         define style Styles.Custom;
+499         parent = Styles.RTF;
+500
+501        replace Table from Output /
+502         frame = hsides  /* outside borders: void, box, above/below, vsides/hsides, lhs/rhs */
+503         rules = groups  /* internal borders: none, all, cols, rows, groups */
+504         cellpadding = 3pt /* the space between table cell contents and the cell border */
+505         cellspacing = 0pt /* the space between table cells, allows background to show */
+506         borderwidth = .75pt /* the width of the borders and rules */;
+507
+508        replace color_list /
+509         'link' = blue             /* links */
+510         'bgH'= white
+511         'fg' = black              /* text color */
+512         'bg' = white;             /* page background color */;
+513
+514        replace fonts /
+515         'TitleFont' = ("Times Roman",12pt)  /* Titles from TITLE statements */
+516         'TitleFont2' = ("Times Roman",12pt,Bold Italic) /* Procedure titles ("The _____ Procedure")*/
+517         'StrongFont' = ("Times Roman",10pt,Bold)
+518         'EmphasisFont' = ("Times Roman",10pt,Italic)
+519         'headingEmphasisFont' = ("Times Roman",11pt,Bold Italic)
+520         'headingFont' = ("Times Roman",12pt)       /* Table column and row headings */
+521         'docFont' = ("Times Roman",12pt)                /* Data in table cells */
+522         'footFont' = ("Times Roman",12pt)               /* Footnotes from FOOTNOTE statements */
+523         'FixedEmphasisFont' = ("Courier",9pt,Italic)
+524         'FixedStrongFont' = ("Courier",9pt,Bold)
+525         'FixedHeadingFont' = ("Courier",9pt,Bold)
+526         'BatchFixedFont' = ("Courier",6.7pt)
+527         'FixedFont' = ("Courier",9pt);
+528
+529        end;
+530        run;
+531
+532
+533        goptions reset=all;
+534        options papersize=A4 %if %upcase(&landscape) = T %then %do; orientation=landscape %end;
+535        %if %upcase(&landscape) ^= T %then %do; orientation=portrait %end;;
+536
+537        ods listing close;
+538        ods rtf file="./&file..doc" style=Custom;
+539        ods escapechar='^';
+540
+541
+542        proc report data = allrows nowd style(header)={just=LEFT} /*style(report)={outputwidth=6.5 in}*/;
+543
+544        column ("{\b Table 1 \b0 %str(&rtftitle)}" value ("%str(&explbl)" %do z = &minexp %to &maxexp /*1 %to &count*/; var&z
+545        %end;
+546        %if "%upcase(&miscol)" = "T" %then %do;
+547        mis
+548        %end;));
+549        define value / display ' ' /*style(column)={cellwidth=2in}*/;
+550        %do z = &minexp %to &maxexp; /*1 %to &count;*/
+551        /*define var&z /  noprint*/;
+552        define var&z / display;
+553        %end;
+554        run;
+555        quit;
+556
+557
+558        %if "%upcase(&sep)" = "PM" %then %do;
+559          %if "%upcase(&ageadj)" ne "F" %then %do;  ODS rtf text = "^S={Font=('Times Roman',12pt)}Values are means %sysfunc(BYTE(177)) SD or
+560          percentages and are standardized to the age distribution of the study population."; %end;
+561
+562          %if "%upcase(&ageadj)" eq "F" %then %do;  ODS rtf text = "^S={Font=('Times Roman',12pt)}Values are means %sysfunc(BYTE(177)) SD
+563          or percentages."; %end;
+564        %end;
+565
+566
+567        %if "%upcase(&sep)" = "PAR" %then %do;
+568          %if "%upcase(&ageadj)" ne "F" %then %do;  ODS rtf text = "^S={Font=('Times Roman',12pt)}Values are means(SD) or medians(Q25, Q75) for continuous variables; percentages or ns or both for categorical variables, and are
+569        standardized to the age distribution of the study population."; %end;
+570
+571          %if "%upcase(&ageadj)" eq "F" %then %do;  ODS rtf text = "^S={Font=('Times Roman',12pt)}Values are means(SD) or medians(Q25, Q75) for continuous variables; percentages or ns or both for categorical variables."; %end;
+572        %end;
+573
+574
+575        %if "&poly" ne "" or "&polycat" ne "" %then %do;
+576          ODS rtf text = "^S={Font=('Times Roman',12pt)} Values of polytomous variables may not sum to 100% due to rounding"; %end;
+577
+578
+579        %do z = 1 %to &fncnt;
+580        ODS rtf text = "^{super %Scan(&super, &z," ")} &&fn&z";
+581        %end;
+582
+583        %if "%upcase(&ageadj)" eq "T" and "%upcase(&fn_noadj)" ne "" %then %do;
+584        ODS rtf text = "^S={Font=('Times Roman',12pt)} ^{super *} Value is not age adjusted"; %end;
+585
+586
+587
+588        quit;
+589
+590        ods rtf close;
+591        goptions reset=all;
+592        ods listing;
+593        quit;
+594
+595        proc datasets nolist;
+596          delete allrows;  run; quit;
+597
+598        %mend;
+599
+600
+601        /******************************************************************************/
+602        /******************************************************************************/
+603        /************************* Poly Means Macro ***********************************/
+604        /******************************************************************************/
+605        /******************************************************************************/
+606
+607        %macro polymeans(polyvars=, data=);
+608
+609        %local polyvars fmtname vlbl fmtvals fmtlbls minfmt maxfmt adjpoly;
+610
+611
+612        %let pcount = 0;
+613
+614        ***scan variable list to pcount # in list;
+615        %do %while(%qscan(&polyvars, &pcount+1,%str( )) ne %str());
+616            %let pcount = %eval(&pcount+1);
+617        %end;
+618
+619        %local polyorig;
+620        %let polyorig = &polyvars;
+621
+622        %global polylist;
+623        %let polylist = &polylist;
+624
+625        proc contents data = &data out = dsetcont noprint;
+626
+627        %do pol = 1 %to &pcount;
+628
+629        %let adjpoly=F;
+630
+631        %let polyvar = %Scan(&polyvars,&pol," ");
+632
+633        %if "&noadj" ne "" %then %do a = 1 %to %numargs(&noadj);
+634        %if "%upcase(%scan(&noadj, &a, %str( )))" eq "%upcase(&polyvar)" %then %do;
+635          %let adjpoly = T;
+636         %end;
+637        %end;
+638
+639
+640        %let fmtname=;
+641        %let vlbl=;
+642        proc sql noprint;
+643        select format into :fmtname from dsetcont where upcase(name) = "%upcase(&polyvar)";
+644        select label into :vlbl from dsetcont where %upcase(name) = "%upcase(&polyvar)";
+645        quit;
+646
+647        proc format cntlout=frmts;
+648
+649
+650        %let fmtvals=;
+651        %let fmtlbls=;
+652        %let minfmt=;
+653        %let maxfmt=;
+654
+655        proc sql noprint;
+656        select start into :fmtvals from frmts where upcase(fmtname) = "%upcase(&fmtname)";
+657        select label into :fmtlbls separated by "^^^" from frmts where upcase(fmtname) = "%upcase(&fmtname)";
+658        select min(start) into :minfmt from frmts where upcase(fmtname) = "%upcase(&fmtname)";
+659        select max(start) into :maxfmt from frmts where upcase(fmtname) = "%upcase(&fmtname)";
+660        quit;
+661
+662        %let minfmt = %sysfunc(compbl(&minfmt));
+663        %let maxfmt = %sysfunc(compbl(&maxfmt));
+664
+665        %let fmtlbls&pol=&fmtlbls;
+666
+667        %let plst =;
+668
+669        %if &pol=1 %then %do;
+670           %let polorig_S = %sysfunc(compbl(&minfmt));
+671           %let polorig_E = %sysfunc(compbl(&maxfmt));
+672        %end;
+673        %if &pol>1 %then %do;
+674           %let polorig_S = %sysfunc(compbl(&polorig_S &minfmt));
+675           %let polorig_E = %sysfunc(compbl(&polorig_E &maxfmt));
+676        %end;
+677
+678
+679        %do j = &minfmt %to &maxfmt;
+680            %let mgt0 = 0;
+681            %let polylist = &polylist _tmp&pol._&j;
+682
+683           proc sql noprint;
+684             select mean(&polyvar) into :mgt0 from &data having &polyvar = &j;
+685           quit;
+686
+687            %if &mgt0 > 0 %then %do; %let plst = &plst _tmp&pol._&j; %end;
+688        %end;
+689
+690        %if &pol=1 %then %do;
+691          %let polyarray = %sysfunc(compbl(%str(array &polyvar._a {*} _tmp&pol._&minfmt - _tmp&pol._&maxfmt;)));
+692          %let parrayname = %sysfunc(compbl(&polyvar._a{j}));
+693          %let parraynum = %sysfunc(compbl(%eval(&maxfmt - &minfmt + 1)));
+694        %end;
+695        %if &pol>1 %then %do;
+696          %let polyarray = &polyarray %sysfunc(compbl(%str(array &polyvar._a {*} _tmp&pol._&minfmt - _tmp&pol._&maxfmt;)));
+697          %let parrayname = %sysfunc(compbl(&parrayname &polyvar._a{j}));
+698          %let parraynum = %sysfunc(compbl(&parraynum %eval(&maxfmt - &minfmt + 1)));
+699        %end;
+700
+701        %if &pol=1 %then %do; %let v1=%numargs(&varlist); %let tmpvarlist=; %let startvar=1; %end;
+702        %if &pol > 1 %then %do; %let v1=%numargs(&varlist); %end;
+703
+704        %let stopvar=0;
+705        %do vlst = &startvar %to &v1;
+706
+707          %if &stopvar=0 and "%upcase(%scan(&varlist, &vlst, %str( )))" ne "%upcase(&polyvar)" %then %do;
+708          %let tmpvarlist = &tmpvarlist %scan(&varlist, &vlst, %str( ));
+709          %end;
+710
+711
+712          %if &stopvar=0 and "%upcase(%scan(&varlist, &vlst, %str( )))" eq "%upcase(&polyvar)" %then %do;
+713          %let tmpvarlist = &tmpvarlist %scan(&varlist, &vlst, %str( )) &plst;
+714          %let cat = &cat &plst;
+715
+716
+717          %if "%upcase(&adjpoly)" = "T" %then %do;
+718             %let noadj = &noadj &plst;
+719          %end;
+720
+721          %if &pol < &pcount %then %do;  %let stopvar=1; %let startvar=%eval(&vlst+1); %end;
+722
+723            %end;
+724
+725          %end;
+726        %end;
+727
+728        /*%put pazaris polyorig=&polyorig  polyarray = &polyarray parrayname = &parrayname parraynum =&parraynum;
+729        varlist=&varlist cat=&cat plst=&plst polorig_S=&polorig_S polorig_E=&polorig_E */
+730
+731        %let varlist = &tmpvarlist;
+732
+733
+734        data &data;
+735        set &data;
+736          array origvar {*} &polyorig;
+737          &polyarray;
+738
+739            %do i = 1 %to %numargs(&polyorig);
+740              numto = (scan("&parraynum",&i," "));
+741               do j = 1 to numto;
+742                 if ^missing(origvar{&i}) then %scan("&parrayname", &i, " ") = 0;
+743                 if origvar{&i}=j then %scan("&parrayname", &i, " ") = 1;
+744               end;
+745
+746               %do k = 1 %to %scan("&parraynum",&i," ");
+747                 label _tmp&i._&k = "-    %scan(&&fmtlbls&i, &k, %str(^^^))";
+748               %end;
+749
+750            %end;
+751        run;
+752
+753        %mend;
+754
+755        /********************************************************************************/
+756        /************************* end poly means macro *********************************/
+757        /********************************************************************************/
+758        /************************* start poly cat macro *********************************/
+759        /********************************************************************************/
+760
+761        %macro polycatset();
+762
+763        %global allpoly polyord;
+764
+765        %let polyord=0;
+766        %let polycnt=0;
+767        %let allpoly=;
+768
+769        %let polycatcnt=0;
+770        ***scan variable list to polycat # in list;
+771        %do %while(%qscan(&polycat, &polycatcnt+1,%str(@)) ne %str());
+772            %let polycatcnt = %eval(&polycatcnt+1);
+773        %end;
+774
+775        %let polystr=;
+776
+777
+778        %do i = 1 %to &polycatcnt;
+779        %let indexcat =;
+780        %let adjrem =;
+781        %let polystr=%Scan(&polycat,&i,"@");
+782        %let polylbl&i=%Scan(&polystr,1,"$");
+783        %let polycv=%Scan(&polystr,2,"$");
+784
+785
+786        %let allpoly = &allpoly &polycv;
+787
+788        %let polyord = %scan(&polystr,1,%str( ));
+789        %if &i eq 1 %then %do; %let polyord2 = &polyord; %end;
+790        %if &i ne 1 %then %do; %let polyord2 = %eval(&polyord + &polycnt); %end;
+791
+792
+793        %let polylbl&i =
+794        %sysfunc(compbl(%substr(&&polylbl&i,%eval(%length(&polyord)+1),%eval(%length(&&polylbl&i)-%length(&polyord)))));
+795        %let polycnt = %eval(%numargs(&polycv) + &polycnt);
+796
+797        %let varcnt = %numargs(&varlist);
+798
+799        %do z = 1 %to %numargs(&polycv);
+800        %let tmpv = %Scan(&polycv,&z,%str( ));
+801
+802            %macro skip;
+803            data &data;
+804            set &data;
+805             /*label &tmpv = "-    ";*/
+806             run;
+807            %mend;
+808
+809        %end;
+810
+811           /* Create list of no-adjustment variables for not adjusted footnote */
+812           %let indexcat = %index(%upcase(&fn_noadj), %upcase(&polycv));
+813           %if &indexcat > 0 %then %let adjrem = %substr(&fn_noadj, &indexcat, %length(&polycv));
+814           %if &indexcat = 1 and (%eval(&indexcat+%length(&polycv)-1) = %length(&fn_noadj)) %then %let fn_noadj = _tmp&i;
+815
+816        %let index1 = %eval(&indexcat+%length(&polycv);
+817        %let index2 = %length(&fn_noadj);
+818        %*put index 1 is &index1 and index2 is &index2;
+819
+820           %if &indexcat = 1 and (%eval(&indexcat+%length(&polycv)-1) < %length(&fn_noadj)) %then %let fn_noadj =
+821        _tmp&i %substr(&fn_noadj, %eval(&indexcat+%length(&polycv)-1));
+822
+823
+824           %if &indexcat > 1 %then %let fn_noadj = _tmp&i %substr(&fn_noadj, 1, %eval(&indexcat-1)) %substr(&fn_noadj, %eval(&indexcat+%length(&polycv)-1));
+825
+826
+827           %if %length(&fn_noadj) > 0 %then %let fn_noadj = %sysfunc(compbl(&fn_noadj));
+828
+829
+830        %let varlist2 =;
+831        %do z2 = 1 %to &varcnt;
+832         %if &z2 ne &polyord2 %then %do;
+833          %let varlist2 = &varlist2 %scan(&varlist,&z2, %str( ));
+834         %end;
+835        %if &z2 eq &polyord2 %then %do;
+836          %let varlist2 = &varlist2 _tmp&i &polycv %scan(&varlist, &z2, %str( ));
+837         %end;
+838        %end;
+839        %if &polyord2 > &varcnt %then %do;
+840          %let varlist2 = &varlist2 _tmp&i &polycv;
+841        %end;
+842
+843        %put polyord2 = &polyord2 varcnt = &varcnt varlist = &varlist varlist2 = &varlist2;
+844
+845        %let varlist = &varlist2;
+846
+847        %let cat = &cat &polycv;
+848
+849        %end;
+850
+851
+852        /** M. Pazaris rearanged to avoide multiple datastep sets **/
+853        data &data;
+854        set &data;
+855         %do i2 = 1 %to &polycatcnt;
+856           _tmp&i2=.;
+857           label _tmp&i2="&&polylbl&i2";
+858        %end;
+859        run;
+860
+861
+862        %mend;
+863
+864
+865        /********************************************************************************/
+866        /************************* end poly cat macro ***********************************/
+867        /********************************************************************************/
+868
+869
+870        /*This program was designed to compute direct standardization of
+871          rates, means, or proportions.  Specifically, Table 1 of many papers
+872          is a breakdown of cohort characteristics by exposure categories. In
+873          most instances, it is necessary to age-standardize the means or
+874          proportions of other potential confounders before displaying them
+875          by exposure category.
+876
+877
+878         changes from eric's program:
+879          requires exposure to be nonmissing
+880          allows more than 1 vbl in covar list
+881
+882          computes std dev on weighted original data.  this estimates
+883          the std the group would have if it had had the same age distribution
+884          as the standard.
+885          also computes std error of the standardized mean.  this assumes that
+886          the weights relating to the means are constants, and that we do not
+887          take the between-age-group variance into account.
+888          */
+889
+890
+891        %macro table1(data=,
+892                      ageadj=T,
+893        	      exposure=,
+894                      noexp=F,
+895        	      agegroup=,
+896                      varlist=,
+897        	      header=,
+898        	      missing=.,
+899        	      covar=,
+900                      printvar=mean std se ,
+901                      extstand=,
+902                      explab=,
+903                      label0=level 0,
+904                      label1=level 1, label2=level 2, label3=level 3,
+905                      label4=level 4, label5=level 5,
+906                      label6=level 6, label7=level 7, label8=level 8,
+907                      label9=level 9, label10=level 10,
+908                      label11=level 11, label12=level 12, label13=level 13,
+909                      label14=level 14, label15=level 15,
+910                      notes=nonotes,
+911
+912                      /*** rtf options ***/
+913                      nortf=F,
+914                      noadj=,
+915                      cat=,
+916                      rtftitle=,
+917                      landscape=F,
+918                      fn=,
+919                      uselbl=F,
+920                      file=,
+921                      miscol=F,
+922                      poly=,
+923                      mdn=,
+924                      polycat=,
+925                      fmtlib=work,
+926                      fmtcat=formats,
+927                      multn=F,
+928                      id=id,
+929                      sep = par,
+930                      pctn=pct,
+931                      dec=0);
+932
+933
+934          options &notes;
+935
+936
+937
+938        /**** resort poly needs to match order of varlist ****/
+939
+940        %if &varlist ne  and &poly ne %then %do;
+941
+942        %let varlist = %sysfunc(compbl(&varlist));
+943        %let poly = %sysfunc(compbl(&poly));
+944
+945        %let newpoly =;
+946        %let vpv=;
+947        %let vpp=;
+948
+949        %do i = 1 %to %numargs(&varlist);
+950               %let vpv=%scan(&varlist, &i, %str( ));
+951             %do j = 1 %to %numargs(&poly);
+952                %let vpp=%scan(&poly, &j, %str( ));
+953                   %if "%upcase(&vpv)" = "%upcase(&vpp)" %then %do;
+954                         %let newpoly = &newpoly &vpv;
+955                   %end;
+956             %end;
+957           %end;
+958
+959        %let poly = &newpoly;
+960        %end;
+961
+962
+963        /**** end resort poly needs to match order of varlist ****/
+964
+965        /* table1 can't be age-adjusted if noexp=T*/
+966        %if %str(%upcase(&noexp)) eq %str(T) %then %let ageadj=F;
+967
+968
+969        /******** TEST FOR MISSING VARIABLES IN VARLIST *********************/
+970        proc contents data = &data out = _tmp_vcol_ noprint;
+971        run;
+972
+973        %let missingvar =;
+974
+975        %do i = 1 %to %numargs(&varlist);
+976          %let var2chk = %scan(&varlist, &i, %str( ));
+977          %let varnumchk =;
+978
+979              proc sql noprint;
+980                 select varnum into:varnumchk from _tmp_vcol_
+981                 having /*upcase(memname)=upcase("&data") and*/ upcase(name) = upcase("&var2chk");
+982              quit;
+983
+984            %if "&varnumchk" eq "" %then %do; %let missingvar = &missingvar &var2chk; %end;
+985
+986        %*put pazaris test varnumchk = &varnumchk;
+987
+988        %end;
+989        /******** END TEST FOR MISSING VARIABLES IN VARLIST *****************/
+990
+991
+992
+993
+994        /******** TEST FOR DUPLICATE VARIABLES IN VARLIST *********************/
+995        %let dupvalue =;
+996        %do k1 = 1 %to %eval(%numargs(&varlist)-1);
+997          %let firstvar = %scan(&varlist, &k1, %str( ));
+998             %do k2 = %eval(&k1+1) %to %numargs(&varlist);
+999                  %let secondvar = %scan(&varlist, &k2, %str( ));
+1000                     %if %upcase(&firstvar) = %upcase(&secondvar) %then %do;
+1001                         %let dupvalue = &dupvalue &firstvar;
+1002                      %end;
+1003            %end;
+1004       %end;
+1005
+1006       /******** END TEST FOR DUPLICATE VARIABLES IN VARLIST *****************/
+1007
+1008
+1009
+1010
+1011       proc format library= &fmtlib..&fmtcat;
+1012       value _tbl1_fmt_creat_val_ 1='yes' 2='no';
+1013
+1014       proc format library = &fmtlib..&fmtcat cntlout=frmtschg;
+1015
+1016
+1017       data frmtschg;
+1018       length label $ 100;
+1019       set frmtschg;
+1020       run;
+1021
+1022       data frmtschg;
+1023       length label $ 100;
+1024       set frmtschg;
+1025        label   = prxchange("s/,/BYTE(130)/", -1, label);
+1026       run;
+1027
+1028
+1029       proc format library = &fmtlib..&fmtcat cntlin=frmtschg;
+1030       run;
+1031
+1032       %let errcall = 0;
+1033       %if %str(&data) = %str() %then %do;
+1034       %put ERROR: You did not provide a data-set name.;
+1035       %goto exit;
+1036       %end;
+1037
+1038       %if %str(%upcase(&noexp)) ne %str(T) and %str(&exposure) = %str() %then %do;
+1039       %put ERROR: You did not provide an exposure variable.;
+1040       %put ERROR: If you do not want an exposure, please set noexp=T.;
+1041       %goto exit;
+1042       %end;
+1043
+1044       %if %str(%upcase(&noexp)) ne %str(T) and %numargs(&exposure) > 1 %then %do;
+1045       %put ERROR: You can only have one exposure variable.;
+1046       %goto exit;
+1047       %end;
+1048
+1049       %if %str(&agegroup) = %str() and ((%str(%upcase(&ageadj)) ne %str(F)) and (%str(%upcase(&noexp)) ne %str(T)))  %then %do;
+1050       %put ERROR: You did not provide a varaiable for age-adjustment.;
+1051       %goto exit;
+1052       %end;
+1053
+1054       %if %str(&file) = %str() and %str(%upcase(&nortf)) ne %str(T) %then %do;
+1055       %put ERROR: You did not provide a file name for the MS Word table.;
+1056       %goto exit;
+1057       %end;
+1058
+1059       %if %str(&varlist) = %str() %then %do;
+1060       %put ERROR: You did not provide a list of variables.;
+1061       %goto exit;
+1062       %end;
+1063
+1064       %if %numargs(&varlist) = 1 %then %do;
+1065       %put ERROR: You need to provide more than one variable in varlist.;
+1066       %goto exit;
+1067       %end;
+1068
+1069       %if "&missingvar" ne ""  %then %do;
+1070       %put ERROR: You have included nonexistent variable(s) &missingvar in the table1 call.;
+1071       %goto exit;
+1072       %end;
+1073
+1074       %if "&dupvalue" ne ""  %then %do;
+1075       %put ERROR: You have included duplicate variable(s) &dupvalue in the table1 call.;
+1076       %goto exit;
+1077       %end;
+1078
+1079       /******* test for 0,1  coding for categorical variables *************/
+1080       %do c = 1 %to %numargs(&cat);
+1081       %let cvariable = %scan(&cat, &c, %str( ));
+1082       %let minc=;
+1083       %let maxc=;
+1084        proc sql noprint;
+1085           select min(&cvariable) into:minc from &data;
+1086           select max(&cvariable) into:maxc from &data;
+1087        quit;
+1088
+1089       %if &minc ne 0 or &maxc ne 1 %then %do;
+1090         %put ERROR: categorical variables must be coded 0 1.;
+1091         %put ERROR: variable &cvariable is coded as &minc &maxc.;
+1092        %goto exit;
+1093        %end;
+1094       %end;
+1095       /******* end test for 0,1  coding for categorical variables ********/
+1096
+1097       /******* test for noadj for age adjusted distributions *************/
+1098       %let noadjmdn =;
+1099       %do k1 = 1 %to %numargs(&mdn);
+1100         %let mdnvar = %scan(&mdn, &k1, %str( ));
+1101            %do k2 = 1 %to %numargs(&noadj);
+1102                 %let noadjvar = %scan(&noadj, &k2, %str( ));
+1103                     %if %upcase(&mdnvar) = %upcase(&noadjvar) %then %do;
+1104                         %let noadjmdn = &noadjmdn &noadjvar;
+1105                      %end;
+1106            %end;
+1107       %end;
+1108
+1109       %if "&noadjmdn" ne ""  %then %do;
+1110       %put ERROR: Remove &noadjmdn from mdn= Do a separate table1 macro call for &noadjmdn without age adjustment.;
+1111       %goto exit;
+1112       %end;
+1113       /******* end: test for noadj for age adjusted distributions *************/
+1114
+1115       %let dec_rnd = %sysevalf(1 * 10**-&dec);
+1116
+1117       /*****************************************************/
+1118       data tbl1adj;
+1119       set &data;
+1120       %if "%upcase(&ageadj)" = "F" %then %do; t1agegrp=1; %end; /* if table is not to be age
+1121       adjusted, set age adjustment variable to 1 */
+1122
+1123       %if "%upcase(&noexp)" = "T" %then %do; t1defaultexp=1; label t1defaultexp='00'x; %end; /* create dummy default exposure if no exposure
+1124       requested */
+1125       run;
+1126
+1127       %if "%upcase(&ageadj)" = "F" %then %do; %let agegroup=t1agegrp; %end;
+1128       %let data = tbl1adj;
+1129       /*****************************************************/
+1130
+1131       %if %str(&varlist) ne %str() %then %let varlist=%sysfunc(compbl(&varlist));
+1132       %if %str(&covar) ne %str() %then %let  covar=%sysfunc(compbl(&covar));
+1133       %if %str(&noadj) ne %str() %then %let noadj=%sysfunc(compbl(&noadj));
+1134       %if %str(&cat) ne %str() %then %let cat=%sysfunc(compbl(&cat));
+1135       %if %str(&poly) ne %str() %then %let poly=%sysfunc(compbl(&poly));
+1136       %if %str(&polycat) ne %str() %then %let polycat=%sysfunc(compbl(&polycat));
+1137       %if %str(&mdn) ne %str() %then %let mdn=%sysfunc(compbl(&mdn));
+1138
+1139
+1140
+1141
+1142       %macro changelist(list=, listm=, datarename=);
+1143       %let list2 =;
+1144       %do i = 1 %to %numargs(&list);
+1145          %if "%upcase(%scan(&list, &i, %str( )))" = "CASE" %then %do;
+1146             %let list2 = &list2 _case;
+1147             %let tmplbl =;
+1148
+1149               %if "%upcase(&datarename)" = "T" %then %do;
+1150                   data &data;
+1151                   set &data;
+1152                call symput('tmplbl', vlabel(%scan(&list, &i, %str( ))));
+1153               run;
+1154
+1155                  data &data;
+1156                  set &data;
+1157                  _case = case;
+1158                label _case = " &tmplbl";
+1159                  run;
+1160               %end;
+1161           %end;
+1162            %if "%upcase(%scan(&list, &i, %str( )))" ne "CASE" %then %do;
+1163               %let list2 = &list2 %scan(&list, &i, %str( ));
+1164             %end;
+1165         %end;
+1166       %let &listm = &list2;
+1167       %mend changelist;
+1168
+1169       %changelist(list=&agegroup, listm=agegroup, datarename=T);
+1170       %changelist(list=&exposure, listm=exposure, datarename=T);
+1171       %changelist(list=&varlist, listm=varlist, datarename=T);
+1172       %changelist(list=&cat, listm=cat, datarename=F);
+1173       %changelist(list=&poly, listm=poly, datarename=F);
+1174       %changelist(list=&polycat, listm=polycat, datarename=T);
+1175       %changelist(list=&mdn, listm=mdn, datarename=F);
+1176
+1177       /******* check to make sure poly variable is in varlist *****/
+1178
+1179       %if "&poly" ne "" %then %do pv = 1 %to %numargs(&poly);
+1180       %let polyvarerr=0;
+1181        %let plyvar = %scan(&poly, &pv, %str( ));
+1182         %do pv2 = 1 %to %numargs(&varlist);
+1183           %if %upcase(&plyvar) = %upcase(%scan(&varlist, &pv2, %str( ))) %then %let polyvarerr=1;
+1184         %end;
+1185
+1186         %if &polyvarerr=0 %then %do;
+1187            %put ERROR: all poly variables must be in varlist in order to determine table1 variable order.;
+1188            %put ERROR: poly variable &plyvar was not found in varlist.;
+1189            *%goto exit;
+1190          %end;
+1191       %end;
+1192
+1193       %if &errcall = 1 %then %goto exit;
+1194
+1195       /**********************  Check poly formats *********************/
+1196
+1197               proc contents data = &data out = dset4miss noprint;
+1198
+1199               proc format library = &fmtlib..&fmtcat cntlout=fm4miss;
+1200                data fm4miss;
+1201                 set fm4miss;
+1202                   startN = int(start); /* start * 1.0;*/
+1203                   endN = int(end); /*end * 1.0;*/
+1204                 run;
+1205
+1206
+1207       %if "&poly" ne "" %then %do p = 1 %to %numargs(&poly);
+1208       %let ptstvar = %scan(&poly, &p, %str( ));
+1209       %let minptv =;
+1210       %let maxptv =;
+1211       proc sql noprint;
+1212       select min(&ptstvar) into :minptv from &data where ^missing(&ptstvar);
+1213       select max(&ptstvar) into :maxptv from &data where ^missing(&ptstvar);
+1214       quit;
+1215
+1216       %*put mpazaris pts test ptstvar = &ptstvar minptv = &minptv maxptv = &maxptv;
+1217
+1218          %*if &minptv ^= 1 %then %do;
+1219           %*put ERROR poly variables lowest value must be 1;
+1220           %*put the lowest value for &ptstvar is &minptv;
+1221          %*let errcall = 1;
+1222          %*end;
+1223
+1224                         %let fmt4miss=;
+1225                         proc sql noprint;
+1226                          select upcase(format) into :fmt4miss from dset4miss where upcase(name) = "%upcase(&ptstvar)";
+1227                         quit;
+1228
+1229                    /*%if &minptv = 1 %then*/ %do mm = 1 %to &maxptv;
+1230                         %let missfmt = ;
+1231                           proc sql noprint;
+1232                            select fmtname into :missfmt from fm4miss where upcase(fmtname) = "%upcase(&fmt4miss)" and startN = &mm;
+1233                           quit;
+1234
+1235                         %if "&missfmt" = "" %then %do;
+1236                          %put ERROR: poly variables must be formated consecutively starting at 1.;
+1237                          %put ERROR: there is no format for level &mm for variable &ptstvar.;
+1238                           *%goto exit;
+1239                          %end;
+1240                       %end;
+1241
+1242
+1243       %end;
+1244
+1245       %if &errcall = 1 %then %goto exit;
+1246
+1247       /*  end check poly formats */
+1248
+1249       %let fn_noadj = &noadj;
+1250
+1251       %if %length(&rtftitle) > 0 %then %let rtftitle = %sysfunc(compbl(&rtftitle));
+1252       %if %length(&fn) > 0 %then %let fn = %sysfunc(compbl(&fn));
+1253
+1254
+1255       %makefn();
+1256
+1257
+1258       /********************* create polytomous variables *****************/
+1259
+1260       /* create  polytomous variables automatically when supplied with a ordinal variable */
+1261       %if "&poly" ne "" %then %do; %polymeans(polyvars=&poly, data=&data); %end;
+1262
+1263       /* use list of pre-defined polytomous variables */
+1264       %if "&polycat" ne "" %then %do; %polycatset(); %end;
+1265
+1266
+1267       /********************* end create polytomous variables *****************/
+1268
+1269
+1270
+1271
+1272
+1273       %if "%upcase(&noexp)" = "T" %then %do; %let exposure=t1defaultexp; %let ageadj=F; %end;
+1274
+1275
+1276
+1277          options &notes;
+1278
+1279       %local nvar i _minexp_ _maxexp_ _nlev_ ;
+1280       %let nvar=%numargs(&varlist);
+1281
+1282
+1283       /* this is the analysis data set.  no COVAR missing, no exposure missing  */
+1284       data _tmp_;
+1285          set &data;
+1286          where &exposure ne &missing;
+1287          %if "&covar" ne "" %then %do;
+1288             if nmiss(of &covar) eq 0;
+1289             %end;
+1290          run;
+1291
+1292
+1293       /* this gets the levels of exposure, assuming they go by 1 from minexp to maxexp */
+1294       proc means noprint data=_tmp_;  var &exposure;
+1295          output  out=_minmax_  min=minexp  max=maxexp;
+1296          run;
+1297       data _minmax_;  set _minmax_;
+1298          call symput('_minexp_', trim(left(minexp)));  call symput('_maxexp_', trim(left(maxexp)));
+1299          nlev=1+maxexp-minexp;
+1300          call symput('_nlev_',trim(left(nlev)));
+1301          run;
+1302
+1303       /* if not using an external standard age distribution */
+1304       /* then mainfreq is the age distribution of the whole study population */
+1305       %if %length(&extstand) eq 0 %then %do;
+1306       proc freq data=_tmp_;
+1307          tables &agegroup/noprint out=mainfreq;
+1308          run;
+1309       data mainfreq;  set mainfreq;  pctov=percent;
+1310          keep pctov &agegroup;
+1311          run;
+1312       /* remember that pctov is a percent, not a fraction */
+1313       %end;
+1314
+1315       /* using an external standard age distribution.
+1316       data set must have variables &agegroup and pctov (as a percent) */
+1317       %if %length(&extstand) ne 0 %then %do;
+1318          data mainfreq;  set &extstand;  keep pctov &agegroup;  run;
+1319       %end;
+1320
+1321       proc sort data=_tmp_;  by &exposure;  run;
+1322       /* this is to get the actual fractions of each exposure level in each age group */
+1323       proc freq data=_tmp_;  tables &agegroup / out=_tmp1_ noprint;  by &exposure;  run;
+1324       data _tmp1_;  set _tmp1_;  pctexp=percent;  keep pctexp &agegroup &exposure;  run;
+1325
+1326       proc sort data=_tmp1_;  by &agegroup;  run;
+1327       proc sort data=_tmp_;  by &agegroup &exposure;  run;
+1328       proc sort data=mainfreq;  by &agegroup;  run;
+1329
+1330       data _tmp1_;  merge mainfreq _tmp1_;  by &agegroup;
+1331          if pctexp gt 0 then wgt=pctov/pctexp;
+1332          else do;
+1333             put "WARNING from macro:  No observations in agegroup &agegroup , exposure level &exposure .";
+1334             file print;
+1335             put "WARNING from macro:  No observations in agegroup &agegroup , exposure level &exposure .";
+1336             end;
+1337          run;
+1338       proc sort data=_tmp1_;  by &agegroup &exposure;  run;
+1339
+1340       data _tmp_;  merge _tmp1_  _tmp_;  by &agegroup &exposure;  run;
+1341
+1342       /* this gets standardized means and standard deviation assuming the
+1343       group had the age distribution of the standard population */
+1344       proc sort data=_tmp_;  by &exposure &agegroup;  run;
+1345       proc means noprint data=_tmp_ n mean std median p25 p75;
+1346         var &varlist;  weight wgt;  by &exposure;
+1347          output  out=_stdm_
+1348             %if &nvar eq 1 %then %do;
+1349       	 mean=mean  std=std  n=n  median=median p25=p25 p75=p75;
+1350       	 %end;
+1351          %else %do;
+1352             mean=mean1-mean&nvar  std=std1-std&nvar   n=n1-n&nvar
+1353             median=median1-median&nvar p25=p251-p25&nvar p75=p751-p75&nvar  ;
+1354             %end;
+1355          run;
+1356
+1357       /* now get std errors */
+1358       proc means noprint data=_tmp_;
+1359       var &varlist;
+1360       output  out=descrips
+1361         %if &nvar eq 1 %then %do;  std=std;  %end;
+1362         %else %do;  std=std1-std&nvar;  %end;
+1363       by &exposure &agegroup;
+1364       run;
+1365       proc sort data=descrips;  by &agegroup;  run;
+1366       data descrips;  merge descrips mainfreq;  by &agegroup;
+1367         wtse=pctov*pctov/10000;
+1368       %if &nvar eq 1 %then %do;  s1=std1*std1*wtse;  %end;
+1369       %else %do;
+1370         array stds{*} std1-std&nvar;
+1371         array summands{*}  s1-s&nvar;
+1372         do i=1 to dim(stds);  summands{i}=wtse*stds{i}*stds{i};  end;
+1373       %end;
+1374       run;
+1375       proc sort;  by &exposure;  run;
+1376       proc means noprint data=descrips;
+1377         %if &nvar eq 1 %then %do;  var s1;
+1378           output  out=stderrsq  sum=v1;
+1379         %end;
+1380         %else %do;  var s1 - s&nvar ;
+1381           output  out=stderrsq  sum=v1 - v&nvar ;
+1382         %end;
+1383       by &exposure;
+1384       run;
+1385       data stderrsq;  set stderrsq;
+1386       %if &nvar eq 1 %then %do;  if v1 gt 0 then se1=sqrt(v1);  %end;
+1387       %else %do;
+1388         array vs{*} v1-v&nvar;
+1389         array ses{*} se1-se&nvar;
+1390         %do i=1 %to &nvar;  if vs{&i} gt 0 then ses{&i}=sqrt(vs{&i});  %end;
+1391       %end;
+1392       keep &exposure
+1393         %if &nvar eq 1 %then %do;  se1 ;  %end;
+1394         %else %do;  se1 - se&nvar ;  %end;
+1395       run;
+1396
+1397        /* doing rounding and putting out one obs per variable */
+1398       data _stdm_;  merge _stdm_ stderrsq;  by &exposure;
+1399       length varname $32 /*$20*/;
+1400       %if &nvar eq 1 %then %do;
+1401         varname=trim("&varlist");
+1402
+1403       %end;
+1404       %else %do;
+1405          array ns{*}  n1-n&nvar;
+1406          array mns{*}  mean1-mean&nvar;
+1407          array stds{*}  std1-std&nvar;
+1408          array ses{*}  se1-se&nvar;
+1409          array mdns{*}  median1-median&nvar;
+1410          array p25s{*}  p251-p25&nvar;
+1411          array p75s{*}  p751-p75&nvar;
+1412
+1413         %do i=1 %to &nvar;
+1414
+1415       varname=trim(left("%scan(&varlist, &i, %str( ))"));
+1416          ord=.;  ord=trim(left(&i));
+1417          n=trim(left(ns{&i}));  mean=trim(left(mns{&i}));  std=trim(left(stds{&i}));  se=trim(left(ses{&i}));
+1418       median=trim(left(mdns{&i})); p25=trim(left(p25s{&i})); p75=trim(left(p75s{&i}));
+1419          output;
+1420         %end;
+1421       %end;
+1422       keep &exposure varname n mean std se median p25 p75 ord ;
+1423          run;
+1424
+1425       proc sort data=_stdm_;  by ord varname &exposure;
+1426       data _stdm_;  set _stdm_;
+1427          minexp=.;  maxexp=.;  minexp=&_minexp_;  maxexp=&_maxexp_;
+1428          array ns{&_minexp_ : &_maxexp_} n&_minexp_ - n&_maxexp_;
+1429          array mns{&_minexp_ : &_maxexp_}  mn&_minexp_ - mn&_maxexp_;
+1430          array stds{&_minexp_ : &_maxexp_}  std&_minexp_ - std&_maxexp_;
+1431          array ses{&_minexp_ : &_maxexp_}  se&_minexp_ - se&_maxexp_;
+1432          array mdns{&_minexp_ : &_maxexp_}  mdn&_minexp_ - mdn&_maxexp_;
+1433          array p25s{&_minexp_ : &_maxexp_}  p25&_minexp_ - p25&_maxexp_;
+1434          array p75s{&_minexp_ : &_maxexp_}  p75&_minexp_ - p75&_maxexp_;
+1435
+1436          %do i=&_minexp_ %to &_maxexp_;  i=&i;
+1437             if &exposure eq i then do;
+1438       	 ns{i}=n;  mns{i}=mean;  stds{i}=std;  ses{i}=se ;mdns{i}=median; p25s{i}=p25; p75s{i}=p75;
+1439             end;
+1440           %end;
+1441          %do i=&_minexp_ %to &_maxexp_;
+1442             label n&i="&&label&i  n"
+1443                   mn&i="&&label&i  mean"
+1444                   std&i="&&label&i  standard dev"
+1445                   se&i="&&label&i  standard error"
+1446                   mdn&i="&&label&i  median"
+1447                   p25&i="&&label&i p25"
+1448                   p75&i="&&label&i p75"
+1449                    ;
+1450           %end;
+1451       run;
+1452
+1453       proc means noprint data=_stdm_;
+1454       var %do i=&_minexp_ %to &_maxexp_;  n&i mn&i std&i se&i mdn&i p25&i p75&i %end;
+1455       ;
+1456       output  out=tab  mean=;
+1457       by ord varname;
+1458       run;
+1459
+1460
+1461
+1462       %if %str(%upcase(&nortf)) eq %str(T) %then %do;
+1463          options notes;
+1464       title5 "Table 1:  &header";
+1465       %if "&explab" ne "" %then %do;
+1466          title6 "&explab";
+1467       %end;
+1468       proc print label data=tab noobs;  var varname
+1469       %do i=&_minexp_ %to &_maxexp_;
+1470            n&i mn&i std&i se&i mdn&i p25&i p75&i
+1471       %end;
+1472       ;
+1473
+1474
+1475          run;
+1476
+1477          options &notes;
+1478          title5 " ";
+1479
+1480       %end;
+1481
+1482          options notes;
+1483
+1484       %if "%upcase(&nortf)" = "T" %then %goto exit;
+1485       %t1rtf(data = &data,
+1486              exposure = &exposure,
+1487              varlist = &varlist,
+1488              noadj = &noadj,
+1489              cat = &cat,
+1490              mdn = &mdn,
+1491              rtftitle = &rtftitle,
+1492              landscape = &landscape,
+1493              fn = &fn,
+1494              uselbl = &uselbl,
+1495              file=&file,
+1496              dec=&dec,
+1497              dec_rnd=&dec_rnd);
+1498
+1499       goptions reset=all;
+1500
+1501       proc datasets nolist;
+1502         delete descrips Null
+1503       table1dat
+1504       dsetcont
+1505       frmts
+1506       allrows:
+1507       tbl1adj
+1508       _tmp_tbl1_dat_
+1509       _tmp_
+1510       _minmax_
+1511       mainfreq
+1512       _tmp1_
+1513       descrips
+1514       stderrsq
+1515       _stdm_
+1516       tab;
+1517
+1518       run;
+1519
+1520
+1521       %goto exit;
+1522       %exit: %mend;
+1523
+1524
+1525
+1526
+1527
+1528
+1529
+1530
+1531
+1532
+1533       /* caller added for the bundle */
+1534       %let nvars = %numargs(age sex bmi race);
+1535       %put NOTE: numargs counted &nvars variables;
+1536       %let fn = %str(age Age at baseline@bmi Body mass index);
+1537       %makefn;
+NOTE: numargs counted 4 variables
+
+NOTE: The data set WORK.NULL has 1 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: The data set WORK.NULL has 1 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+1538       %put NOTE: footnote count &fncnt, variables &fnlst;
+NOTE: footnote count 2, variables age bmi

@@ -1,0 +1,7 @@
+{
+  "bundle": "t002_macro_numargs_makefn",
+  "source_file": "table1.11152018.sas",
+  "source_blob_sha": "dc04593ca489c9c5e13bdb29344b1e2c6b513401",
+  "source_commit": "0fb8d2d528c20e86d2fe3dc42ed74d36317e2e82",
+  "notes": "Calls the numargs and makefn macros from table1.11152018.sas; script is the original file followed by a short caller."
+}
